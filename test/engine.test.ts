@@ -4,6 +4,7 @@ import { tmp, ctx } from "./helpers.js";
 import { FixCache } from "../src/cache.js";
 import { findFixes } from "../src/engine.js";
 import { DEFAULT_CONFIG } from "../src/config.js";
+import { initScript } from "../src/shell/init.js";
 import { execFileSync } from "node:child_process";
 import type { Config } from "../src/types.js";
 
@@ -82,5 +83,21 @@ describe("engine", () => {
     });
     expect(called).toBe(false);
     expect(r.fixes).toEqual([]);
+  });
+});
+
+describe("shell integration", () => {
+  it("bash script is valid syntax", () => {
+    // Through stdin, not a file: on Windows `bash` may be WSL, which can't open C:\ paths.
+    const check = (input: string) => execFileSync("bash", ["-n"], { input, stdio: "pipe", env: { ...process.env, PATH: REAL_PATH } });
+    expect(() => check(initScript("bash", "welp"))).not.toThrow();
+    expect(() => check("if then")).toThrow();
+  });
+  it("rejects unsafe alias names", () => {
+    expect(() => initScript("zsh", "x; rm -rf /")).toThrow();
+  });
+  it("uses the chosen name", () => {
+    expect(initScript("zsh", "bre")).toContain("bre() {");
+    expect(initScript("fish", "bre")).toContain("function bre ");
   });
 });
