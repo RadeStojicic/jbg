@@ -6,7 +6,7 @@
  *  3. defines the `<name>` function that asks the CLI for a fix and evals it
  *     in the current shell, so `cd`, exports and aliases behave normally.
  */
-export type ShellName = "zsh" | "bash" | "fish";
+export type ShellName = "zsh" | "bash" | "fish" | "powershell";
 
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
@@ -19,6 +19,8 @@ export function initScript(shell: ShellName, name = "jbg"): string {
       return bash(name);
     case "fish":
       return fish(name);
+    case "powershell":
+      return powershell(name);
   }
 }
 
@@ -129,4 +131,33 @@ function ${name} --description 'Fix the last failed command'
     set -g __jbg_last_cmd "$fixed"
     return $__jbg_last_exit
 end
+`;
+
+const psQuote = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+/**
+ * PowerShell keeps its own history and error list, so no prompt hook is needed.
+ * The command travels in an env var and the fix comes back as base64, because
+ * PowerShell 5.1 mangles embedded quotes and non-ASCII text on the way.
+ */
+const powershell = (name: string) => `# jbg - PowerShell integration
+function global:${name} {
+  $node = ${psQuote(process.execPath)}
+  $cli = ${psQuote(process.argv[1] ?? "")}
+  if ("$($args[0])" -in 'init','wrapped','config','doctor','rules','help','-h','--help','-v','--version') { & $node $cli @args; return }
+  $last = Get-History | Where-Object { $_.CommandLine -notmatch '^\\s*(${name}|jbg)(\\s|$)' } | Select-Object -Last 1
+  $code = 1
+  if ($last -and ($Error | Where-Object { $_.InvocationInfo.HistoryId -eq $last.Id -and $_.CategoryInfo.Reason -eq 'CommandNotFoundException' })) { $code = 127 }
+  $names = @(Get-Alias | ForEach-Object Name) + @(Get-Command -ListImported -CommandType Function,Cmdlet | ForEach-Object Name)
+  $env:JBG_LAST_CMD = "$($last.CommandLine)"
+  $env:JBG_SHELL_NAMES = ($names | Where-Object { $_ -match '^[\\w-]+$' }) -join ' '
+  try { $out = & $node $cli _fix --shell powershell --exit $code --b64 @args }
+  finally { Remove-Item Env:JBG_LAST_CMD, Env:JBG_SHELL_NAMES -ErrorAction SilentlyContinue }
+  if (-not $out) { return }
+  $fixed = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("$out"))
+  $now = Get-Date
+  [pscustomobject]@{ CommandLine = $fixed; ExecutionStatus = 'Completed'; StartExecutionTime = $now; EndExecutionTime = $now } | Add-History
+  if ('Microsoft.PowerShell.PSConsoleReadLine' -as [type]) { [Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory($fixed) }
+  Invoke-Expression $fixed
+}
 `;

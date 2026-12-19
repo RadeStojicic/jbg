@@ -51,6 +51,7 @@ ${c.bold("Setup")} (add to your shell config):
   zsh   eval "$(jbg init zsh)"
   bash  eval "$(jbg init bash)"
   fish  jbg init fish | source
+  PowerShell  Invoke-Expression (& jbg init powershell | Out-String)
   Pick another name with --name, e.g. eval "$(jbg init zsh --name welp)"
 
 ${c.bold("Use")}:
@@ -69,7 +70,7 @@ ${c.bold("Env")}: JBG_HINT=1  JBG_AI_PROVIDER=openai|anthropic|ollama
 
 async function cmdFix(p: Parsed): Promise<number> {
   const cfg = loadConfig();
-  const script = p.rest.join(" ").trim();
+  const script = (p.rest.join(" ") || process.env.JBG_LAST_CMD || "").trim();
   const shell = typeof p.flags.shell === "string" ? p.flags.shell : "bash";
   const exitCode = Number(p.flags.exit ?? 1);
 
@@ -133,7 +134,7 @@ async function cmdFix(p: Parsed): Promise<number> {
   if (!chosen) return 1;
   cache.remember(script, chosen.command);
   cache.save();
-  process.stdout.write(chosen.command + "\n");
+  process.stdout.write((p.flags.b64 ? Buffer.from(chosen.command).toString("base64") : chosen.command) + "\n");
   return 0;
 }
 
@@ -195,8 +196,8 @@ export async function main(argv: string[]): Promise<number> {
   switch (sub) {
     case "init": {
       const shell = p.positional[1] as ShellName | undefined;
-      if (!shell || !["zsh", "bash", "fish"].includes(shell)) {
-        err("usage: jbg init <zsh|bash|fish> [--name jbg]");
+      if (!shell || !["zsh", "bash", "fish", "powershell"].includes(shell)) {
+        err("usage: jbg init <zsh|bash|fish|powershell> [--name jbg]");
         return 1;
       }
       process.stdout.write(initScript(shell, typeof p.flags.name === "string" ? p.flags.name : "jbg"));
@@ -218,6 +219,12 @@ export async function main(argv: string[]): Promise<number> {
       if (p.flags.h || p.flags.help) {
         process.stdout.write(HELP);
         return 0;
+      }
+      if (process.platform === "win32") {
+        if (!process.env.SHELL) {
+          err("jbg isn't loaded in this PowerShell window. If you just installed it, open a new terminal. Otherwise add this to your profile (notepad $PROFILE):\n\n  Invoke-Expression (& jbg init powershell | Out-String)\n");
+          return 1;
+        }
       }
       err(`jbg isn't hooked into your shell yet. Add this to your shell config:\n\n  eval "$(jbg init ${(process.env.SHELL ?? "bash").split(/[\\/]/).pop()!.replace(/\.exe$/i, "")})"\n`);
       return 1;
