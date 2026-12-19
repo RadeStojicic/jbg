@@ -7,6 +7,7 @@ import { captureOutput } from "./rerun.js";
 import { FixCache } from "./cache.js";
 import { findFixes, localFixes, finalize } from "./engine.js";
 import { initScript, type ShellName } from "./shell/init.js";
+import { lastCmdCommand, endsInCd, runInCmd } from "./shell/cmd.js";
 import { openTty, pick } from "./ui/select.js";
 import { c } from "./ui/colors.js";
 import { record, readEvents, computeWrapped, renderWrapped, historyPath } from "./stats.js";
@@ -52,6 +53,7 @@ ${c.bold("Setup")} (add to your shell config):
   bash  eval "$(jbg init bash)"
   fish  jbg init fish | source
   PowerShell  Invoke-Expression (& jbg init powershell | Out-String)
+  cmd   no setup needed
   Pick another name with --name, e.g. eval "$(jbg init zsh --name welp)"
 
 ${c.bold("Use")}:
@@ -68,10 +70,11 @@ ${c.bold("Env")}: JBG_HINT=1  JBG_AI_PROVIDER=openai|anthropic|ollama
      JBG_AI_KEY  JBG_AI_MODEL  JBG_AI_URL  JBG_RERUN=never|safe|always  JBG_STATS=0
 `;
 
-async function cmdFix(p: Parsed): Promise<number> {
+/** `cmdLast` is set when running straight from cmd.exe, where no shell function runs the fix for us. */
+async function cmdFix(p: Parsed, cmdLast?: string): Promise<number> {
   const cfg = loadConfig();
-  const script = (p.rest.join(" ") || process.env.JBG_LAST_CMD || "").trim();
-  const shell = typeof p.flags.shell === "string" ? p.flags.shell : "bash";
+  const script = (cmdLast ?? (p.rest.join(" ") || process.env.JBG_LAST_CMD || "")).trim();
+  const shell = cmdLast !== undefined ? "cmd" : typeof p.flags.shell === "string" ? p.flags.shell : "bash";
   const exitCode = Number(p.flags.exit ?? 1);
 
   if (!script) {
@@ -134,6 +137,14 @@ async function cmdFix(p: Parsed): Promise<number> {
   if (!chosen) return 1;
   cache.remember(script, chosen.command);
   cache.save();
+  if (cmdLast !== undefined) {
+    if (endsInCd(chosen.command)) {
+      err(`cmd doesn't let jbg change your folder. Type: ${c.bold(chosen.command)}`);
+      return 0;
+    }
+    if (tty) err(c.gray(`> ${chosen.command}`));
+    return runInCmd(chosen.command);
+  }
   process.stdout.write((p.flags.b64 ? Buffer.from(chosen.command).toString("base64") : chosen.command) + "\n");
   return 0;
 }
@@ -221,6 +232,8 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       }
       if (process.platform === "win32") {
+        const last = lastCmdCommand();
+        if (last !== null) return cmdFix(p, last);
         if (!process.env.SHELL) {
           err("jbg isn't loaded in this PowerShell window. If you just installed it, open a new terminal. Otherwise add this to your profile (notepad $PROFILE):\n\n  Invoke-Expression (& jbg init powershell | Out-String)\n");
           return 1;
