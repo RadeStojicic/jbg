@@ -3,6 +3,7 @@ import { distance, closest } from "../src/fuzzy.js";
 import { splitArgs, joinArgs, replaceWord } from "../src/shellwords.js";
 import { classify, canRerun } from "../src/safety.js";
 import { redact, trimOutput } from "../src/redact.js";
+import { parseAiReply } from "../src/ai/index.js";
 
 describe("fuzzy", () => {
   it("counts a swap as one edit", () => {
@@ -68,5 +69,19 @@ describe("redact", () => {
     const t = trimOutput("a".repeat(5000) + "THE ERROR", 100);
     expect(t.length).toBeLessThan(150);
     expect(t.endsWith("THE ERROR")).toBe(true);
+  });
+});
+
+describe("AI reply parsing", () => {
+  it("tolerates markdown fences and junk around the JSON", () => {
+    const r = parseAiReply('Sure!\n```json\n{"fixes":[{"command":"`git status`","explanation":"typo"}]}\n```');
+    expect(r.fixes).toEqual([{ command: "git status", explanation: "typo" }]);
+  });
+  it("drops invalid entries and keeps max three single-line commands", () => {
+    const r = parseAiReply(JSON.stringify({ fixes: [{ command: "$ a\nb" }, { x: 1 }, { command: "b" }, { command: "c" }, { command: "d" }] }));
+    expect(r.fixes.map((f) => f.command)).toEqual(["a", "b", "c"]);
+  });
+  it("throws when there is no JSON", () => {
+    expect(() => parseAiReply("no idea")).toThrow();
   });
 });
