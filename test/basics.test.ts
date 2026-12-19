@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { distance, closest } from "../src/fuzzy.js";
 import { splitArgs, joinArgs, replaceWord } from "../src/shellwords.js";
 import { classify, canRerun } from "../src/safety.js";
+import { redact, trimOutput } from "../src/redact.js";
 
 describe("fuzzy", () => {
   it("counts a swap as one edit", () => {
@@ -53,5 +54,19 @@ describe("safety", () => {
     expect(canRerun("sudo ls", "sudo", "always")).toBe(false);
     expect(canRerun("rm x", "rm", "safe")).toBe(false);
     expect(canRerun("ls", "ls", "never")).toBe(false);
+  });
+});
+
+describe("redact", () => {
+  it("removes keys, tokens and passwords", () => {
+    const out = redact(
+      "OPENAI_API_KEY=sk-abcdefghijklmnopqrstuv token: ghp_abcdefghijklmnopqrstuvwxyz12 https://bob:hunter2@host/x AKIAABCDEFGHIJKLMNOP",
+    );
+    expect(out).not.toMatch(/sk-abc|ghp_|hunter2|AKIAABCD/);
+  });
+  it("keeps head and tail of long output", () => {
+    const t = trimOutput("a".repeat(5000) + "THE ERROR", 100);
+    expect(t.length).toBeLessThan(150);
+    expect(t.endsWith("THE ERROR")).toBe(true);
   });
 });
