@@ -4,6 +4,7 @@ import { tmp, ctx } from "./helpers.js";
 import { FixCache } from "../src/cache.js";
 import { findFixes } from "../src/engine.js";
 import { DEFAULT_CONFIG } from "../src/config.js";
+import { computeWrapped, renderWrapped, type StatEvent } from "../src/stats.js";
 import { initScript } from "../src/shell/init.js";
 import { execFileSync } from "node:child_process";
 import type { Config } from "../src/types.js";
@@ -83,6 +84,31 @@ describe("engine", () => {
     });
     expect(called).toBe(false);
     expect(r.fixes).toEqual([]);
+  });
+});
+
+describe("wrapped", () => {
+  it("summarises a year of mistakes", () => {
+    const d = (s: string) => new Date(s).getTime();
+    const events: StatEvent[] = [
+      { t: d("2026-03-02T23:10:00"), cmd: "gti status", exit: 127, fix: "git status", source: "rule", origin: "command-not-found" },
+      { t: d("2026-03-03T23:20:00"), cmd: "gti push", exit: 127, fix: "git push", source: "cache", origin: "cache" },
+      { t: d("2026-03-04T23:30:00"), cmd: "git push", exit: 1, fix: "git push --force", source: "ai", origin: "m" },
+      { t: d("2026-03-04T10:00:00"), cmd: "apt install x", exit: 100, fix: "sudo apt install x", source: "rule", origin: "sudo" },
+      { t: d("2025-01-01T10:00:00"), cmd: "old", exit: 1, fix: null, source: null, origin: null },
+    ];
+    const w = computeWrapped(events, 2026);
+    expect(w.total).toBe(4);
+    expect(w.rescued).toBe(4);
+    expect(w.topTypos[0]).toEqual(["gti", "git", 2]);
+    expect(w.worstHour).toBe(23);
+    expect(w.forcePushes).toBe(1);
+    expect(w.sudoCount).toBe(1);
+    expect(w.aiAssists).toBe(1);
+    expect(w.longestStreakDays).toBe(3);
+    const text = renderWrapped(w, [{ from: "gti", to: "git", count: 5 }]);
+    expect(text).toContain("alias gti=git");
+    expect(text).toContain("jbg summary: 2026");
   });
 });
 

@@ -9,6 +9,7 @@ import { findFixes, localFixes, finalize } from "./engine.js";
 import { initScript, type ShellName } from "./shell/init.js";
 import { openTty, pick } from "./ui/select.js";
 import { c } from "./ui/colors.js";
+import { record, readEvents, computeWrapped, renderWrapped, historyPath } from "./stats.js";
 import { ALL_RULES } from "./rules/index.js";
 import type { Fix } from "./types.js";
 
@@ -57,6 +58,7 @@ ${c.bold("Use")}:
   jbg --ai         ask the AI even if rules have an answer
   jbg --no-ai      offline only
   jbg -y           run the best fix without asking (never auto-runs dangerous ones)
+  jbg wrapped      summary of your failed commands this year
   jbg config       show config file and current settings
   jbg doctor       check your setup
   jbg rules        list built-in rules
@@ -98,12 +100,17 @@ async function cmdFix(p: Parsed): Promise<number> {
   const result = await findFixes(ctx, cfg, { ai: aiMode, cache });
   if (thinking && tty) tty.output.write("\x1b[2K\r");
 
+  const log = (fix: Fix | null) => {
+    if (cfg.stats) record({ t: Date.now(), cmd: script, exit: exitCode, fix: fix?.command ?? null, source: fix?.source ?? null, origin: fix?.origin ?? null });
+  };
+
   if (result.fixes.length === 0) {
     const say = (s: string) => (tty ? tty.output.write(s + "\n") : err(s));
     say(c.yellow(`No fix for \`${script}\`.`));
     if (result.aiError) say(c.gray(result.aiError));
     else if (!aiReady(cfg)) say(c.gray("Tip: set JBG_AI_KEY (or JBG_AI_PROVIDER=ollama) to get AI suggestions when the rules find nothing."));
     tty?.close();
+    log(null);
     return 1;
   }
 
@@ -122,6 +129,7 @@ async function cmdFix(p: Parsed): Promise<number> {
     tty.close();
   }
 
+  log(chosen);
   if (!chosen) return 1;
   cache.remember(script, chosen.command);
   cache.save();
@@ -145,11 +153,18 @@ function cmdHint(p: Parsed): number {
   return 0;
 }
 
+function cmdWrapped(p: Parsed): number {
+  const year = p.flags.all ? null : Number(p.flags.year ?? new Date().getFullYear());
+  const w = computeWrapped(readEvents(), year);
+  process.stdout.write(renderWrapped(w, new FixCache().topSwaps()) + "\n");
+  return 0;
+}
+
 function cmdConfig(): number {
   const path = writeDefaultConfig();
   const cfg = loadConfig();
   const shown = { ...cfg, ai: { ...cfg.ai, apiKey: cfg.ai.apiKey ? "•••• (set)" : undefined } };
-  process.stdout.write(`${c.bold("config file")}: ${path}\n\n${JSON.stringify(shown, null, 2)}\n`);
+  process.stdout.write(`${c.bold("config file")}: ${path}\n${c.bold("history")}: ${historyPath()}\n\n${JSON.stringify(shown, null, 2)}\n`);
   return 0;
 }
 
@@ -191,6 +206,8 @@ export async function main(argv: string[]): Promise<number> {
       return cmdFix(p);
     case "_hint":
       return cmdHint(p);
+    case "wrapped":
+      return cmdWrapped(p);
     case "config":
       return cmdConfig();
     case "doctor":
