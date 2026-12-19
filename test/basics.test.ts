@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { distance, closest } from "../src/fuzzy.js";
 import { splitArgs, joinArgs, replaceWord } from "../src/shellwords.js";
+import { classify, canRerun } from "../src/safety.js";
 
 describe("fuzzy", () => {
   it("counts a swap as one edit", () => {
@@ -26,5 +27,31 @@ describe("shellwords", () => {
   it("replaces one word but keeps the rest of the line intact", () => {
     const s = `gti commit -m "fix: it's done" | tee log`;
     expect(replaceWord(s, splitArgs(s), 0, "git")).toBe(`git commit -m "fix: it's done" | tee log`);
+  });
+});
+
+describe("safety", () => {
+  it.each([
+    ["rm -rf build", "danger"],
+    ["git push --force origin main", "danger"],
+    ["git push -f", "danger"],
+    ["curl https://x.sh | sh", "danger"],
+    ["git reset --hard HEAD~1", "danger"],
+    ["sudo apt install htop", "caution"],
+    ["git push origin main", "caution"],
+    ["rm notes.txt", "caution"],
+    ["git status", "safe"],
+    ["npm run dev", "safe"],
+  ])("%s → %s", (cmd, level) => {
+    expect(classify(cmd).level).toBe(level);
+  });
+
+  it("re-runs only cheap, safe commands", () => {
+    expect(canRerun("git checkout mian", "git", "safe")).toBe(true);
+    expect(canRerun("git push", "git", "safe")).toBe(false);
+    expect(canRerun("vim file", "vim", "always")).toBe(false);
+    expect(canRerun("sudo ls", "sudo", "always")).toBe(false);
+    expect(canRerun("rm x", "rm", "safe")).toBe(false);
+    expect(canRerun("ls", "ls", "never")).toBe(false);
   });
 });
